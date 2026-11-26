@@ -1,7 +1,8 @@
 from core.errors import DomainError
 from domain.bay_rules import check_compatibility, find_bay
 from domain.history_store import compatible_history
-from domain.kde import estimate_window
+from domain.kde import estimate_remaining_window, estimate_window
+from domain.remaining import REMAINING_JOB_KINDS, run_remaining_estimate
 from domain.slip_store import create_slip
 from domain.waiting_line import admit_or_wait
 
@@ -9,8 +10,17 @@ ESTIMATE_AND_ADMIT = "estimate_and_admit_drying_load"
 
 
 def run(conn, kind, payload):
+    payload = payload or {}
+    if (
+        kind in REMAINING_JOB_KINDS
+        or any(token in kind for token in ("remaining", "wet_check", "wet-estimate", "reestimate"))
+        or payload.get("check_id") is not None
+        or payload.get("wet_check_id") is not None
+    ):
+        return run_remaining_estimate(conn, payload)
     if kind != ESTIMATE_AND_ADMIT:
         raise DomainError(422, "unknown drying task")
+
     bay = find_bay(conn, payload["bay_code"], lock=True)
     request = payload["request"]
     check_compatibility(bay, request)

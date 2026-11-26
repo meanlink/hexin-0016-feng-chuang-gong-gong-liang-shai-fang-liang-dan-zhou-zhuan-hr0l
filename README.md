@@ -48,6 +48,7 @@ curl -fsS -X POST http://127.0.0.1:18365/auth/login \
 | 查看挂位和候补时段 | `GET /bays`、`GET /bays/{bay_code}/schedule` |
 | 提交晾单和读取估算结果 | `POST /bays/{bay_code}/requests`、`GET /jobs/{id}`、`GET /slips/{slip_code}` |
 | 实挂、验干、登记续挂 | `POST /slips/{slip_code}/hang`、`POST /slips/{slip_code}/checks`、`POST /slips/{slip_code}/extend` |
+| 湿检剩余时长重试 | `POST /jobs/{job_id}/retry`、`POST /slips/{slip_code}/remaining-estimate/retry` |
 | 取消候补或未挂单；验干后取件 | `POST /slips/{slip_code}/withdraw`、`POST /slips/{slip_code}/handover` |
 | 查历史覆盖，设置空挂位开闭 | `GET /drying-observations/coverage`、`PATCH /bays/{bay_code}/availability` |
 
@@ -58,6 +59,8 @@ Compose 支持 `GATEWAY_PORT`、`BACKEND_PORT`、`DB_PORT`、`DB_PASSWORD`、`JW
 - 估计从同材质、同通风分组取最多 350 条完单。重量和当天相对湿度用高斯距离加权，单位尺度分别为 1250 克和 14 个百分点。合格历史少于 20 条、局部有效样本少于 12 条或输入离已有测次过远时，worker 返回带原因的任务失败。
 - 模型在对数分钟上使用加权高斯核密度估计。带宽用加权标准差和有效样本数计算，并设 0.08 下限。求出累积分布的中位数和第九十分位后指数还原，再向上按整分钟取整。预测响应包含有效样本量、带宽和训练观察摘要。
 - 预约按 P90 初设窗口，开始实挂后按实挂时刻重算。候补顺序遵循候补号，预估窗口依次从当前挂位预计清空时刻向后推。湿检后的续挂会推迟后续预计窗口。提前验干和取件时按真实清空时刻释放并递补。
+- 湿检不通过时立即为该次湿检排入剩余时长估算：以实挂到该次湿检的分钟数作为存活条件，仍用同材质、同通风分组和相同的重量/湿度加权 KDE 求条件 P90，再减去已挂时长。一次湿检至多对应一个估算任务；重试只重置原任务，不新建排算。更新的湿检或通过验干入账后，旧任务结果标记 stale，不再参与排程。
+- 排程的当前清空时刻取已记录窗口（含续挂到期）与湿检时刻加剩余 P90 的较晚值，并在 `wet_check_id`/`wet_check` 中注明使用的湿检。剩余估算排队中、长时样本不足、估算作废或已验干待取时，后续候补的 `estimated_start`、`estimated_clear` 为 `null`，同时返回 `pending: true`、`tbd: true` 和原因；交接仍按候补号递补。
 - 验干读数阈值为演示测量口径，用于本项目状态控制。只用实挂到首次通过验干的时长更新历史，过长的养护记录不能直接成为普通干燥样本。
 
 ## 目录和许可

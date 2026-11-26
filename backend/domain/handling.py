@@ -2,16 +2,10 @@ from datetime import timedelta
 
 from core.errors import DomainError
 from domain.history_store import learn_from_check
+from domain.remaining import newest_check, queue_remaining_estimate
 from domain.slip_store import lock_placement
 from domain.vocabulary import MOISTURE_LIMITS, SlipState
 from domain.waiting_line import promote_oldest
-
-
-def newest_check(conn, slip_code):
-    return conn.execute(
-        """SELECT * FROM dryness_checks WHERE slip_code = %s ORDER BY checked_at DESC LIMIT 1""",
-        (slip_code,),
-    ).fetchone()
 
 
 def hang(conn, slip_code, at):
@@ -43,7 +37,21 @@ def inspect(conn, slip_code, at, reading, actor):
         (slip_code, at, reading, limit, outcome, actor),
     ).fetchone()
     if dry:
-        conn.execute("UPDATE drying_slips SET state = 'ready' WHERE slip_code = %s", (slip_code,))
+        conn.execute(
+            """UPDATE drying_slips
+               SET state = 'ready', remaining_status = 'awaiting_pickup'
+               WHERE slip_code = %s""",
+            (slip_code,),
+        )
+        check = dict(check)
+        check["estimate_status"] = None
+        return check
+
+    job = queue_remaining_estimate(conn, check)
+    check = dict(check)
+    if job is not None:
+        check["estimate_job_id"] = job["id"]
+        check["estimate_status"] = "queued"
     return check
 
 
@@ -57,7 +65,9 @@ def hand_over(conn, slip_code, claim_tag, at):
     if at < check["checked_at"]:
         raise DomainError(409, "handover cannot precede the passing check")
     conn.execute(
-        "UPDATE drying_slips SET state = 'released', ended_at = %s WHERE slip_code = %s",
+        """UPDATE drying_slips
+           SET state = 'released', ended_at = %s, remaining_status = 'released'
+           WHERE slip_code = %s""",
         (at, slip_code),
     )
     learned = learn_from_check(conn, bay, slip, check)

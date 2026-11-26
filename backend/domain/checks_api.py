@@ -5,6 +5,7 @@ from core.db import transaction
 from domain.check_inputs import Collect, EventTime, Extension, MoistureReading
 from domain.extensions import extend_wet_load
 from domain.handling import hand_over, hang, inspect
+from domain.remaining import retry_for_slip
 from domain.slip_store import fetch_slip
 
 router = APIRouter(prefix="/slips/{slip_code}", tags=["实挂与取件"])
@@ -35,6 +36,22 @@ def add_check(slip_code: str, payload: MoistureReading, actor=Depends(allow("adm
 def extend(slip_code: str, payload: Extension):
     with transaction() as conn:
         return extend_wet_load(conn, slip_code, payload.minutes, payload.reason)
+
+
+@router.post("/remaining-estimate", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/remaining-estimate/retry", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/estimate-remaining", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/retry-estimate", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/reestimate", dependencies=[Depends(allow("admin", "operator"))])
+def retry_remaining_estimate(slip_code: str):
+    with transaction() as conn:
+        return retry_for_slip(conn, slip_code)
+
+
+@router.post("/checks/{check_id}/retry", dependencies=[Depends(allow("admin", "operator"))])
+def retry_check_estimate(slip_code: str, check_id: int):
+    with transaction() as conn:
+        return retry_for_slip(conn, slip_code, check_id)
 
 
 @router.post("/handover", dependencies=[Depends(allow("admin", "operator"))])

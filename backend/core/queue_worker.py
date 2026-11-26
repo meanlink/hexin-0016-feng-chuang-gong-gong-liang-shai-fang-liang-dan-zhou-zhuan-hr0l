@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from core.db import transaction
 from core.errors import DomainError
 from core.readiness import heartbeat
+from domain.remaining import mark_remaining_job_failed
 from domain.tasks import run
 
 log = logging.getLogger(__name__)
@@ -44,12 +45,20 @@ def perform_one() -> bool:
                 "UPDATE jobs SET status='failed', error=%s, completed_at=now() WHERE id=%s",
                 (exc.detail, job["id"]),
             )
+            try:
+                mark_remaining_job_failed(conn, job["id"], exc.detail)
+            except Exception:
+                log.exception("Could not mark remaining estimate %s failed", job["id"])
         except Exception:
             log.exception("Job %s failed", job["id"])
             conn.execute(
                 "UPDATE jobs SET status='failed', error='Internal calculation error', completed_at=now() WHERE id=%s",
                 (job["id"],),
             )
+            try:
+                mark_remaining_job_failed(conn, job["id"], "Internal calculation error")
+            except Exception:
+                log.exception("Could not mark remaining estimate %s failed", job["id"])
         return True
 
 

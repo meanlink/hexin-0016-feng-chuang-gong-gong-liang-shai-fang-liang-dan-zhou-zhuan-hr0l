@@ -25,3 +25,37 @@ def detail(job_id: int, _user=Depends(allow())):
     if row is None:
         raise DomainError(404, "Job not found")
     return row
+
+
+@router.post("/jobs/{job_id}", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/jobs/{job_id}/retry", dependencies=[Depends(allow("admin", "operator"))])
+@router.post("/jobs/{job_id}/rerun", dependencies=[Depends(allow("admin", "operator"))])
+def retry(job_id: int, _user=Depends(allow("admin", "operator"))):
+    with transaction() as conn:
+        current = conn.execute(
+            f"SELECT {JOB_FIELDS} FROM jobs WHERE id=%s FOR UPDATE", (job_id,)
+        ).fetchone()
+        if current is None:
+            raise DomainError(404, "Job not found")
+        if current["status"] == "failed":
+            conn.execute(
+                """UPDATE jobs
+                   SET status='queued', result=NULL, error=NULL, completed_at=NULL
+                   WHERE id=%s""",
+                (job_id,),
+            )
+            conn.execute(
+                """UPDATE dryness_checks
+                   SET estimate_status='queued'
+                   WHERE estimate_job_id=%s
+                      OR id=(SELECT check_id FROM wet_remaining_estimates WHERE job_id=%s)""",
+                (job_id, job_id),
+            )
+            conn.execute(
+                "UPDATE drying_slips SET remaining_status='queued' WHERE remaining_job_id=%s",
+                (job_id,),
+            )
+        row = conn.execute(
+            f"SELECT {JOB_FIELDS} FROM jobs WHERE id=%s", (job_id,)
+        ).fetchone()
+        return row
